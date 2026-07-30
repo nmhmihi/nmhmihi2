@@ -1,0 +1,8 @@
+{
+  "name": "Currency Clarity",
+  "description": "Ứng dụng quản lý giao dịch tiền tệ Đài tệ (TWD) và Việt Nam Đồng (VND).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
