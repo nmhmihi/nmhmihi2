@@ -15,6 +15,25 @@ export default function RootLayout({
   return (
     <html lang="vi" suppressHydrationWarning>
        <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                try {
+                  var f = window.fetch;
+                  if (f) {
+                    Object.defineProperty(window, 'fetch', {
+                      value: f,
+                      writable: true,
+                      configurable: true,
+                      enumerable: true
+                    });
+                  }
+                } catch (e) {}
+              })();
+            `,
+          }}
+        />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"

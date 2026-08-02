@@ -14,7 +14,7 @@ import { Form, FormControl, FormField, FormItem, FormMessage } from '@/component
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from "@/hooks/use-toast";
 import { format, parseISO } from 'date-fns';
-import { Settings, PlusCircle, Edit3, Trash2, TrendingUp, Sigma, RotateCcw, History, UserCheck, Eye, EyeOff } from 'lucide-react';
+import { Settings, PlusCircle, Edit3, Trash2, TrendingUp, Sigma, RotateCcw, History, UserCheck, Eye, EyeOff, Sun, Moon } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
@@ -261,6 +261,29 @@ export default function CurrencyClarityApp() {
   const [deletingTransactionId, setDeletingTransactionId] = useState<string | null>(null);
   const [isResetRevenueDialogOpen, setIsResetRevenueDialogOpen] = useState(false);
   const [isFeeVisible, setIsFeeVisible] = useState(true);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('app_theme') as 'dark' | 'light' | null;
+    const initialTheme = savedTheme || 'dark';
+    setTheme(initialTheme);
+    if (initialTheme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    localStorage.setItem('app_theme', nextTheme);
+    if (nextTheme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  };
   
   useEffect(() => {
     const storedVisibility = localStorage.getItem('feeVisibility_v1');
@@ -601,8 +624,27 @@ export default function CurrencyClarityApp() {
           </Card>
         </div>
         
-        <footer className="text-center py-8 text-sm text-muted-foreground">
-          <span suppressHydrationWarning>© {new Date().getFullYear()}</span> bản quyền thuộc về nmhmihi Minh Hiển
+        <footer className="flex flex-col items-center justify-center gap-2 pt-6 pb-6 text-sm text-muted-foreground">
+          <Button
+            variant="outline"
+            onClick={toggleTheme}
+            className="flex items-center gap-2 shadow-sm rounded-full px-4 py-2 hover:bg-muted transition-all text-xs sm:text-sm"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="h-4 w-4 text-amber-400" />
+                <span>Chuyển sang giao diện Sáng (Trắng)</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-4 w-4 text-slate-700 dark:text-slate-300" />
+                <span>Chuyển sang giao diện Tối (Xám)</span>
+              </>
+            )}
+          </Button>
+          <p suppressHydrationWarning className="text-xs sm:text-sm mt-1">
+            © {new Date().getFullYear()} bản quyền thuộc về nmhmihi Minh Hiển
+          </p>
         </footer>
 
         {isAddDialogOpen && (
@@ -665,6 +707,8 @@ export default function CurrencyClarityApp() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+
       </div>
     </main>
   );
