@@ -642,9 +642,6 @@ export default function CurrencyClarityApp() {
               </>
             )}
           </Button>
-          <p suppressHydrationWarning className="text-xs sm:text-sm mt-1">
-            © {new Date().getFullYear()} bản quyền thuộc về Minh Hiển
-          </p>
         </footer>
 
         {isAddDialogOpen && (
