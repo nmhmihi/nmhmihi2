@@ -3,7 +3,7 @@ import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
 
 export const metadata: Metadata = {
-  title: 'Currency Clarity - NMHMIHI',
+  title: 'Currency Clarity',
   description: 'Ứng dụng quản lý giao dịch tiền tệ Đài tệ và Việt Nam Đồng.',
 };
 

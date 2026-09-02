@@ -1,5 +1,5 @@
 
-# Ứng dụng Quản lý Giao dịch Tiền tệ - Currency Clarity (NMHMIHI)
+# Ứng dụng Quản lý Giao dịch Tiền tệ - Currency Clarity
 
 Đây là công cụ chuyên dụng giúp theo dõi, quản lý và thống kê các giao dịch chuyển đổi tiền tệ giữa **Đài tệ (TWD)** và **Việt Nam Đồng (VND)**.
 
@@ -22,4 +22,4 @@
 - **Màu sắc:** Tông màu xanh bạc hà chủ đạo mang lại cảm giác dễ chịu và hiện đại.
 
 ---
-*Bản quyền © 2024 thuộc về nmhmihi Minh Hiển*
+*Currency Clarity - Quản lý giao dịch tiền tệ*

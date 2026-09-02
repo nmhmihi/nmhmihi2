@@ -130,20 +130,13 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
       <DialogContent className="sm:max-w-[425px] p-0 top-[25%]" hideCloseButton={!isEdit}>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(handleSubmit)} autoComplete="off">
-            <DialogHeader className="p-0">
-               {!isEdit && (
-                <div className="bg-muted flex items-center justify-center py-0 w-full rounded-t-lg my-0">
-                  <h1 className="text-2xl font-semibold tracking-wider text-muted-foreground/80 font-headline py-1">NMHMIHI</h1>
-                </div>
-              )}
-              <div className="px-6">
-                <DialogTitle className={cn("text-lg font-semibold", { 'sr-only': !isEdit })}>
-                  {isEdit ? 'Sửa Giao Dịch' : 'Thêm Giao Dịch Mới'}
-                </DialogTitle>
-                <DialogDescription className="sr-only">
-                  {isEdit ? 'Sửa chi tiết giao dịch của bạn.' : 'Thêm một giao dịch mới vào danh sách của bạn.'}
-                </DialogDescription>
-              </div>
+            <DialogHeader className="px-6 pt-5 pb-1">
+              <DialogTitle className="text-lg font-semibold">
+                {isEdit ? 'Sửa Giao Dịch' : 'Thêm Giao Dịch Mới'}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                {isEdit ? 'Sửa chi tiết giao dịch của bạn.' : 'Thêm một giao dịch mới vào danh sách của bạn.'}
+              </DialogDescription>
             </DialogHeader>
 
             <div className="px-6 grid gap-2">
@@ -428,10 +421,6 @@ export default function CurrencyClarityApp() {
   return (
     <main className="min-h-screen flex justify-center pb-4 bg-background">
       <div className="container mx-auto px-2 pb-2 max-w-5xl">
-
-        <div className="text-center py-0 my-0">
-          <h1 className="text-2xl font-semibold tracking-wider text-muted-foreground/80 font-headline">NMHMIHI</h1>
-        </div>
 
         <div className="mt-2">
           <ExchangeRateSetup rate={exchangeRate} onRateChange={updateExchangeRate} />
