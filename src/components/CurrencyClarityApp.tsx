@@ -77,6 +77,35 @@ const ExchangeRateSetup: React.FC<ExchangeRateSetupProps> = ({ rate, onRateChang
   );
 };
 
+const formatNumberWithCommas = (val: string | number | undefined | null): string => {
+  if (val === undefined || val === null || val === '') return '';
+  const str = String(val).trim();
+  if (str === '-') return '-';
+
+  const isNegative = str.startsWith('-');
+  const unsigned = (isNegative ? str.slice(1) : str).replace(/,/g, '');
+  
+  const parts = unsigned.split('.');
+  let intPart = parts[0].replace(/\D/g, '');
+  if (intPart.length > 1) {
+    intPart = intPart.replace(/^0+(?!$)/, '');
+  }
+
+  if (intPart === '' && parts.length === 1) {
+    return isNegative ? '-' : '';
+  }
+
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const prefix = isNegative ? '-' : '';
+
+  if (parts.length > 1) {
+    const decimalPart = parts[1].replace(/\D/g, '');
+    return `${prefix}${formattedInt}.${decimalPart}`;
+  }
+
+  return `${prefix}${formattedInt}`;
+};
+
 interface TransactionDialogProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -90,7 +119,7 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
     resolver: zodResolver(transactionSchema),
     defaultValues: {
       senderName: defaultValues?.senderName || '',
-      twdAmount: defaultValues?.twdAmount !== undefined ? String(defaultValues.twdAmount) : '',
+      twdAmount: defaultValues?.twdAmount !== undefined ? formatNumberWithCommas(defaultValues.twdAmount) : '',
       feeTwd: defaultValues?.feeTwd !== undefined ? String(defaultValues.feeTwd) : '100',
     }
   });
@@ -102,10 +131,12 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
   });
   
   const handleSubmit: SubmitHandler<TransactionFormData> = (data) => {
+    const rawTwd = data.twdAmount ? data.twdAmount.replace(/,/g, '').trim() : '';
+    const rawFee = data.feeTwd ? data.feeTwd.replace(/,/g, '').trim() : '';
     const numericData = {
       senderName: data.senderName,
-      twdAmount: data.twdAmount && data.twdAmount.trim() !== '' ? Number(data.twdAmount) : 0,
-      feeTwd: data.feeTwd && data.feeTwd.trim() !== '' ? Number(data.feeTwd) : undefined,
+      twdAmount: rawTwd !== '' ? Number(rawTwd) : 0,
+      feeTwd: rawFee !== '' ? Number(rawFee) : undefined,
     };
     if (isNaN(numericData.twdAmount)) {
       form.setError("twdAmount", { type: "manual", message: "Số tiền không hợp lệ" });
@@ -113,6 +144,90 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
     }
     onSubmit(numericData);
     onOpenChange(false);
+  };
+
+  const handleAmountChange = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    fieldChange: (value: string) => void
+  ) => {
+    const input = e.target;
+    const rawValue = input.value;
+
+    if (rawValue === '') {
+      fieldChange('');
+      return;
+    }
+
+    if (rawValue === '-') {
+      fieldChange('-');
+      return;
+    }
+
+    const cursorPosition = input.selectionStart ?? rawValue.length;
+
+    let nonCommasBeforeCursor = 0;
+    for (let i = 0; i < cursorPosition; i++) {
+      if (rawValue[i] !== ',') {
+        nonCommasBeforeCursor++;
+      }
+    }
+
+    const formatted = formatNumberWithCommas(rawValue);
+    fieldChange(formatted);
+
+    requestAnimationFrame(() => {
+      let newPos = 0;
+      let counted = 0;
+      for (let i = 0; i < formatted.length; i++) {
+        if (formatted[i] !== ',') {
+          counted++;
+        }
+        if (counted === nonCommasBeforeCursor) {
+          newPos = i + 1;
+          break;
+        }
+      }
+      if (nonCommasBeforeCursor === 0) {
+        newPos = formatted.startsWith('-') ? 1 : 0;
+      }
+      input.setSelectionRange(newPos, newPos);
+    });
+  };
+
+  const handleAmountKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    fieldChange: (value: string) => void
+  ) => {
+    if (e.key === 'Backspace') {
+      const input = e.currentTarget;
+      const { selectionStart, selectionEnd, value } = input;
+      if (selectionStart !== null && selectionStart === selectionEnd && selectionStart > 0) {
+        if (value[selectionStart - 1] === ',') {
+          e.preventDefault();
+          const before = value.slice(0, selectionStart - 2);
+          const after = value.slice(selectionStart);
+          const newRaw = before + after;
+          const formatted = formatNumberWithCommas(newRaw);
+          fieldChange(formatted);
+
+          const targetNonCommas = Math.max(0, before.replace(/,/g, '').length);
+          requestAnimationFrame(() => {
+            let newPos = 0;
+            let counted = 0;
+            for (let i = 0; i < formatted.length; i++) {
+              if (formatted[i] !== ',') {
+                counted++;
+              }
+              if (counted === targetNonCommas) {
+                newPos = i + 1;
+                break;
+              }
+            }
+            input.setSelectionRange(newPos, newPos);
+          });
+        }
+      }
+    }
   };
 
   const handleFeeChange = (value: string) => {
@@ -159,9 +274,12 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
                   <FormItem>
                     <FormControl>
                       <Input 
-                          type="number" 
-                          placeholder="Số tiền người gửi (có thể âm)" 
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="Số tiền người gửi (có thể âm, ví dụ: 200,000)" 
                           {...field}
+                          onChange={(e) => handleAmountChange(e, field.onChange)}
+                          onKeyDown={(e) => handleAmountKeyDown(e, field.onChange)}
                           autoComplete="off"
                       />
                     </FormControl>
