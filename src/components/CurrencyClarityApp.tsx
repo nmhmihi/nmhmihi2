@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import type { Transaction } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -77,15 +77,26 @@ const ExchangeRateSetup: React.FC<ExchangeRateSetupProps> = ({ rate, onRateChang
   );
 };
 
+const normalizeDashes = (val: string | number | undefined | null): string => {
+  if (val === undefined || val === null) return '';
+  return String(val).replace(/[\u2010-\u2015\u2212\uFE63\uFF0D_]/g, '-');
+};
+
 const formatNumberWithCommas = (val: string | number | undefined | null): string => {
   if (val === undefined || val === null || val === '') return '';
-  const str = String(val).trim();
-  if (str === '-') return '-';
+  const str = normalizeDashes(val).trim();
+  if (str === '') return '';
 
-  const isNegative = str.startsWith('-');
-  const unsigned = (isNegative ? str.slice(1) : str).replace(/,/g, '');
-  
-  const parts = unsigned.split('.');
+  const minusCount = (str.match(/-/g) || []).length;
+  const hasPlus = str.includes('+');
+  const isNegative = !hasPlus && minusCount % 2 === 1;
+
+  const cleanStr = str.replace(/[-+,]/g, '');
+  if (cleanStr === '') {
+    return isNegative ? '-' : '';
+  }
+
+  const parts = cleanStr.split('.');
   let intPart = parts[0].replace(/\D/g, '');
   if (intPart.length > 1) {
     intPart = intPart.replace(/^0+(?!$)/, '');
@@ -95,11 +106,11 @@ const formatNumberWithCommas = (val: string | number | undefined | null): string
     return isNegative ? '-' : '';
   }
 
-  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const formattedInt = intPart === '' ? '0' : intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const prefix = isNegative ? '-' : '';
 
   if (parts.length > 1) {
-    const decimalPart = parts[1].replace(/\D/g, '');
+    const decimalPart = parts.slice(1).join('').replace(/\D/g, '');
     return `${prefix}${formattedInt}.${decimalPart}`;
   }
 
@@ -115,6 +126,8 @@ interface TransactionDialogProps {
 }
 
 const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenChange, onSubmit, defaultValues, isEdit = false }) => {
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+
   const form = useForm<TransactionFormData>({
     resolver: zodResolver(transactionSchema),
     defaultValues: {
@@ -131,11 +144,17 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
   });
   
   const handleSubmit: SubmitHandler<TransactionFormData> = (data) => {
-    const rawTwd = data.twdAmount ? data.twdAmount.replace(/,/g, '').trim() : '';
+    const rawTwd = data.twdAmount ? normalizeDashes(data.twdAmount).replace(/,/g, '').trim() : '';
     const rawFee = data.feeTwd ? data.feeTwd.replace(/,/g, '').trim() : '';
+    
+    if (rawTwd === '-' || rawTwd === '') {
+      form.setError("twdAmount", { type: "manual", message: "Vui lòng nhập số tiền hợp lệ" });
+      return;
+    }
+
     const numericData = {
       senderName: data.senderName,
-      twdAmount: rawTwd !== '' ? Number(rawTwd) : 0,
+      twdAmount: Number(rawTwd),
       feeTwd: rawFee !== '' ? Number(rawFee) : undefined,
     };
     if (isNaN(numericData.twdAmount)) {
@@ -151,15 +170,10 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
     fieldChange: (value: string) => void
   ) => {
     const input = e.target;
-    const rawValue = input.value;
+    const rawValue = normalizeDashes(input.value);
 
     if (rawValue === '') {
       fieldChange('');
-      return;
-    }
-
-    if (rawValue === '-') {
-      fieldChange('-');
       return;
     }
 
@@ -270,22 +284,32 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
               <FormField
                 control={form.control}
                 name="twdAmount"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Input 
-                          type="text"
-                          inputMode="numeric"
-                          placeholder="Số tiền người gửi (có thể âm, ví dụ: 200,000)" 
-                          {...field}
-                          onChange={(e) => handleAmountChange(e, field.onChange)}
-                          onKeyDown={(e) => handleAmountKeyDown(e, field.onChange)}
-                          autoComplete="off"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
+                render={({ field }) => {
+                  const isNegative = field.value?.startsWith('-');
+                  return (
+                    <FormItem>
+                      <FormControl>
+                        <Input 
+                            type="text"
+                            placeholder="Số tiền người gửi (ví dụ: 200,000 hoặc -200,000)" 
+                            {...field}
+                            ref={(el) => {
+                              field.ref(el);
+                              amountInputRef.current = el;
+                            }}
+                            onChange={(e) => handleAmountChange(e, field.onChange)}
+                            onKeyDown={(e) => handleAmountKeyDown(e, field.onChange)}
+                            autoComplete="off"
+                            className={cn(
+                              "transition-colors",
+                              isNegative && "text-destructive font-semibold"
+                            )}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  );
+                }}
               />
               <FormField
                 control={form.control}
