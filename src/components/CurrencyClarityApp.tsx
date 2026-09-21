@@ -31,7 +31,6 @@ const transactionSchema = z.object({
 
 type TransactionFormData = z.infer<typeof transactionSchema>;
 
-
 interface ExchangeRateSetupProps {
   rate: number;
   onRateChange: (newRate: number) => void;
@@ -50,32 +49,34 @@ const ExchangeRateSetup: React.FC<ExchangeRateSetupProps> = ({ rate, onRateChang
     if (!isNaN(newRate) && newRate > 0) {
       onRateChange(newRate);
     } else {
-      toast({variant: "destructive", title: "Lỗi", description: "Tỷ giá không hợp lệ."});
+      toast({ variant: "destructive", title: "Lỗi", description: "Tỷ giá không hợp lệ.", duration: 300 });
     }
   };
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 p-3 rounded-lg border bg-card text-card-foreground shadow-sm">
-      <div className="flex items-center gap-2">
-        <Settings className="h-5 w-5 text-muted-foreground" />
-        <label htmlFor="exchangeRateInput" className="text-xs font-medium text-muted-foreground whitespace-nowrap">Tỷ giá (1 TWD = {rate.toLocaleString()} VND):</label>
-      </div>
-      <div className="flex items-center space-x-2 flex-grow">
-        <Input
-          id="exchangeRateInput"
-          type="number"
-          value={localRate}
-          onChange={(e) => setLocalRate(e.target.value)}
-          placeholder="Nhập tỷ giá mới"
-          aria-label="Tỷ giá TWD sang VND"
-          className="flex-grow h-9"
-          autoComplete="off"
-        />
-        <Button onClick={handleSetRate} size="sm">Cập nhật</Button>
-      </div>
+    <div className="flex items-center gap-2 p-2 sm:p-2.5 rounded-lg border bg-card text-card-foreground shadow-sm">
+      <Input
+        id="exchangeRateInput"
+        type="number"
+        value={localRate}
+        onChange={(e) => setLocalRate(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            handleSetRate();
+          }
+        }}
+        placeholder="Nhập tỷ giá mới"
+        aria-label="Tỷ giá TWD sang VND"
+        className="flex-grow h-9"
+        autoComplete="off"
+      />
+      <Button onClick={handleSetRate} size="sm">Cập nhật</Button>
     </div>
   );
 };
+
+
 
 const normalizeDashes = (val: string | number | undefined | null): string => {
   if (val === undefined || val === null) return '';
@@ -147,14 +148,16 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
     const rawTwd = data.twdAmount ? normalizeDashes(data.twdAmount).replace(/,/g, '').trim() : '';
     const rawFee = data.feeTwd ? data.feeTwd.replace(/,/g, '').trim() : '';
     
-    if (rawTwd === '-' || rawTwd === '') {
+    if (rawTwd === '-') {
       form.setError("twdAmount", { type: "manual", message: "Vui lòng nhập số tiền hợp lệ" });
       return;
     }
 
+    const parsedTwd = rawTwd === '' ? 0 : Number(rawTwd);
+
     const numericData = {
       senderName: data.senderName,
-      twdAmount: Number(rawTwd),
+      twdAmount: parsedTwd,
       feeTwd: rawFee !== '' ? Number(rawFee) : undefined,
     };
     if (isNaN(numericData.twdAmount)) {
@@ -291,7 +294,7 @@ const TransactionDialog: React.FC<TransactionDialogProps> = ({ isOpen, onOpenCha
                       <FormControl>
                         <Input 
                             type="text"
-                            placeholder="Số tiền người gửi (ví dụ: 200,000 hoặc -200,000)" 
+                            placeholder="Số tiền người gửi (để trống mặc định bằng 0)" 
                             {...field}
                             ref={(el) => {
                               field.ref(el);
@@ -567,7 +570,7 @@ export default function CurrencyClarityApp() {
         <div className="mt-2">
           <ExchangeRateSetup rate={exchangeRate} onRateChange={updateExchangeRate} />
         </div>
-        
+
         <div className="flex flex-col md:flex-row gap-4 mt-2">
             <div className="w-full md:w-1/3 flex flex-col gap-4">
               <Card className="shadow-sm">

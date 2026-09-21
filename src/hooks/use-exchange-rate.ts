@@ -25,16 +25,16 @@ export function useExchangeRate() {
 
   const updateExchangeRate = useCallback((newRate: number) => {
     if (isNaN(newRate) || newRate <= 0) {
-      toast({ variant: "destructive", title: "Lỗi", description: "Tỷ giá không hợp lệ.", duration: 500 });
+      toast({ variant: "destructive", title: "Lỗi", description: "Tỷ giá không hợp lệ.", duration: 300 });
       return;
     }
     try {
       setExchangeRate(newRate);
       localStorage.setItem(STORAGE_KEY, newRate.toString());
-      toast({ title: "Thành công", description: `Tỷ giá đã được cập nhật thành ${newRate.toLocaleString()} VND.`, duration: 500 });
+      toast({ title: "Thành công", description: "Đã cập nhật tỷ giá.", duration: 300 });
     } catch (error) {
        console.error("Failed to save exchange rate to local storage", error);
-       toast({ variant: "destructive", title: "Lỗi", description: "Không thể lưu tỷ giá.", duration: 500 });
+       toast({ variant: "destructive", title: "Lỗi", description: "Không thể lưu tỷ giá.", duration: 300 });
     }
   }, [toast]);
 
