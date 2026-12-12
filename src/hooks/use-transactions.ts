@@ -16,8 +16,9 @@ import {
 const TRANSACTIONS_KEY = 'transactions_v1';
 const DELETED_KEY = 'lastDeletedBatch_v1';
 const DELETED_WAS_RESET_KEY = 'lastDeletedWasReset_v1';
-const SYNC_INTERVAL_MS = 15_000;
-const FOCUS_THROTTLE_MS = 2_000;
+const LOCAL_RESTORED_KEY = 'localRestoredTransactions_v1';
+const SYNC_INTERVAL_MS = 3_000;
+const FOCUS_THROTTLE_MS = 1_000;
 
 interface TransactionFormData {
   senderName: string;
@@ -44,6 +45,7 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
   const transactionsRef = useRef<Transaction[]>([]);
   const lastDeletedBatchRef = useRef<Transaction[]>([]);
   const lastDeletedWasResetRef = useRef<boolean>(false);
+  const localRestoredRef = useRef<Transaction[]>([]);
   const mutationVersionRef = useRef<number>(0);
   const isFetchingRef = useRef<boolean>(false);
   const lastFocusSyncAtRef = useRef<number>(0);
@@ -55,6 +57,15 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(newTransactions));
     } catch (error) {
       console.error('Failed to save transactions to storage', error);
+    }
+  }, []);
+
+  const persistLocalRestored = useCallback((items: Transaction[]) => {
+    localRestoredRef.current = items;
+    try {
+      localStorage.setItem(LOCAL_RESTORED_KEY, JSON.stringify(items));
+    } catch (error) {
+      console.error('Failed to save local restored transactions to storage', error);
     }
   }, []);
 
@@ -101,7 +112,9 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       }
 
       isFetchingRef.current = true;
-      setIsSyncing(true);
+      if (manual) {
+        setIsSyncing(true);
+      }
       const startVersion = mutationVersionRef.current;
 
       try {
@@ -115,7 +128,16 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
           return;
         }
 
-        persistTransactions(remoteTransactions);
+        const remoteIds = new Set(remoteTransactions.map((t) => t.id));
+        const localOnly = localRestoredRef.current.filter((t) => !remoteIds.has(t.id));
+        const mergedTransactions = [...localOnly, ...remoteTransactions];
+
+        const hasChanged =
+          JSON.stringify(mergedTransactions) !== JSON.stringify(transactionsRef.current);
+        if (hasChanged) {
+          persistTransactions(mergedTransactions);
+        }
+
         if (manual) {
           toast({
             title: 'Đã đồng bộ',
@@ -135,7 +157,9 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
         }
       } finally {
         isFetchingRef.current = false;
-        setIsSyncing(false);
+        if (manual) {
+          setIsSyncing(false);
+        }
       }
     },
     [persistTransactions, toast]
@@ -166,6 +190,13 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
         const parsedWasReset = JSON.parse(storedWasReset) === true;
         lastDeletedWasResetRef.current = parsedWasReset;
         setLastDeletedWasReset(parsedWasReset);
+      }
+      const storedLocalRestored = localStorage.getItem(LOCAL_RESTORED_KEY);
+      if (storedLocalRestored) {
+        const parsedLocalRestored = JSON.parse(storedLocalRestored);
+        if (Array.isArray(parsedLocalRestored)) {
+          localRestoredRef.current = parsedLocalRestored;
+        }
       }
     } catch (error) {
       console.error('Failed to load transactions from storage', error);
@@ -278,6 +309,14 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
         return editedTx;
       });
 
+      const isLocalOnly = localRestoredRef.current.some((t) => t.id === id);
+      if (isLocalOnly && editedTx) {
+        const updatedLocal = localRestoredRef.current.map((t) =>
+          t.id === id ? editedTx! : t
+        );
+        persistLocalRestored(updatedLocal);
+      }
+
       mutationVersionRef.current += 1;
       persistTransactions(updatedTransactions);
       toast({
@@ -286,14 +325,14 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
         duration: 500,
       });
 
-      if (editedTx) {
+      if (editedTx && !isLocalOnly) {
         dispatchSheetAction({
           action: 'edit',
           transaction: toSheetTransaction(editedTx),
         });
       }
     },
-    [dispatchSheetAction, persistTransactions, toast]
+    [dispatchSheetAction, persistLocalRestored, persistTransactions, toast]
   );
 
   const deleteTransaction = useCallback(
@@ -304,6 +343,16 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       const newTransactions = current.filter((t) => !idSet.has(t.id));
 
       if (transactionsToDelete.length > 0) {
+        const localOnlyIdSet = new Set(localRestoredRef.current.map((t) => t.id));
+        const remainingLocal = localRestoredRef.current.filter((t) => !idSet.has(t.id));
+        if (remainingLocal.length !== localRestoredRef.current.length) {
+          persistLocalRestored(remainingLocal);
+        }
+
+        const sheetIdsToDelete = transactionsToDelete
+          .filter((t) => !localOnlyIdSet.has(t.id))
+          .map((t) => t.id);
+
         mutationVersionRef.current += 1;
         persistDeletedBatch(transactionsToDelete, false);
         persistTransactions(newTransactions);
@@ -313,13 +362,15 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
           duration: 500,
         });
 
-        dispatchSheetAction({
-          action: 'delete',
-          ids: transactionsToDelete.map((t) => t.id),
-        });
+        if (sheetIdsToDelete.length > 0) {
+          dispatchSheetAction({
+            action: 'delete',
+            ids: sheetIdsToDelete,
+          });
+        }
       }
     },
-    [dispatchSheetAction, persistDeletedBatch, persistTransactions, toast]
+    [dispatchSheetAction, persistDeletedBatch, persistLocalRestored, persistTransactions, toast]
   );
 
   const toggleTransactionTag = useCallback(
@@ -335,24 +386,37 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       if (!toggledTx) return;
       const confirmedTx: Transaction = toggledTx;
 
+      const isLocalOnly = localRestoredRef.current.some((t) => t.id === id);
+      if (isLocalOnly) {
+        const updatedLocal = localRestoredRef.current.map((t) =>
+          t.id === id ? confirmedTx : t
+        );
+        persistLocalRestored(updatedLocal);
+      }
+
       mutationVersionRef.current += 1;
       persistTransactions(updatedTransactions);
 
-      dispatchSheetAction({
-        action: 'toggleTag',
-        id: confirmedTx.id,
-        tag: confirmedTx.tag === 'other' ? 'other' : 'self',
-        transaction: toSheetTransaction(confirmedTx),
-      });
+      if (!isLocalOnly) {
+        dispatchSheetAction({
+          action: 'toggleTag',
+          id: confirmedTx.id,
+          tag: confirmedTx.tag === 'other' ? 'other' : 'self',
+          transaction: toSheetTransaction(confirmedTx),
+        });
+      }
     },
-    [dispatchSheetAction, persistTransactions]
+    [dispatchSheetAction, persistLocalRestored, persistTransactions]
   );
 
   const resetTransactions = useCallback(() => {
     const current = transactionsRef.current;
     if (current.length === 0) return;
 
-    const summary = current.reduce(
+    const localOnlyIdSet = new Set(localRestoredRef.current.map((t) => t.id));
+    const syncedTransactions = current.filter((t) => !localOnlyIdSet.has(t.id));
+
+    const summary = syncedTransactions.reduce(
       (acc, curr) => {
         acc.totalTwd += curr.twdAmount;
         acc.totalVnd += curr.vndAmount;
@@ -363,27 +427,32 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
     );
 
     mutationVersionRef.current += 1;
+    persistLocalRestored([]);
     persistDeletedBatch([...current], true);
     persistTransactions([]);
     toast({
       title: 'Đã làm mới toàn bộ phiên',
-      description: 'Đã chốt dòng TỔNG KẾT trên Google Sheet. Bạn có thể khôi phục nếu cần.',
+      description:
+        syncedTransactions.length > 0
+          ? 'Đã chốt dòng TỔNG KẾT trên Google Sheet. Bạn có thể khôi phục nếu cần.'
+          : 'Đã làm trống danh sách giao dịch trên web.',
       duration: 600,
     });
 
-    dispatchSheetAction({
-      action: 'reset',
-      summary: {
-        ...summary,
-        count: current.length,
-        formattedTime: formatTimeForSheet(new Date().toISOString()),
-      },
-    });
-  }, [dispatchSheetAction, persistDeletedBatch, persistTransactions, toast]);
+    if (syncedTransactions.length > 0) {
+      dispatchSheetAction({
+        action: 'reset',
+        summary: {
+          ...summary,
+          count: syncedTransactions.length,
+          formattedTime: formatTimeForSheet(new Date().toISOString()),
+        },
+      });
+    }
+  }, [dispatchSheetAction, persistDeletedBatch, persistLocalRestored, persistTransactions, toast]);
 
   const restoreLastDeleted = useCallback(() => {
     const batch = lastDeletedBatchRef.current;
-    const wasReset = lastDeletedWasResetRef.current;
 
     if (batch.length === 0) {
       toast({
@@ -398,21 +467,19 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
     const uniqueToRestore = batch.filter((t) => !existingIds.has(t.id));
     const restoredTransactions = [...uniqueToRestore, ...transactionsRef.current];
 
+    const existingLocalIds = new Set(localRestoredRef.current.map((t) => t.id));
+    const newlyLocalRestored = uniqueToRestore.filter((t) => !existingLocalIds.has(t.id));
+
     mutationVersionRef.current += 1;
+    persistLocalRestored([...newlyLocalRestored, ...localRestoredRef.current]);
     persistTransactions(restoredTransactions);
     persistDeletedBatch([], false);
     toast({
       title: 'Thành công',
-      description: `Đã khôi phục ${batch.length} giao dịch.`,
+      description: `Đã khôi phục ${batch.length} giao dịch (chỉ hiển thị trên web).`,
       duration: 500,
     });
-
-    dispatchSheetAction({
-      action: 'restore',
-      transactions: batch.map(toSheetTransaction),
-      wasReset,
-    });
-  }, [dispatchSheetAction, persistDeletedBatch, persistTransactions, toast]);
+  }, [persistDeletedBatch, persistLocalRestored, persistTransactions, toast]);
 
   const refreshFromSheet = useCallback(
     (manual = true) => {
