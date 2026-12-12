@@ -213,6 +213,22 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
     };
   }, [syncFromSheet]);
 
+  const dispatchSheetAction = useCallback(
+    (payload: Parameters<typeof enqueueSheetAction>[0]) => {
+      void enqueueSheetAction(payload).then((ok) => {
+        if (!ok && isGoogleSheetsConfigured()) {
+          toast({
+            variant: 'destructive',
+            title: 'Lỗi đồng bộ Google Sheet',
+            description: 'Không thể gửi thay đổi lên Google Sheet. Vui lòng thử tải lại.',
+            duration: 2000,
+          });
+        }
+      });
+    },
+    [toast]
+  );
+
   const addTransaction = useCallback(
     (data: TransactionFormData) => {
       if (exchangeRate === undefined) return;
@@ -237,12 +253,12 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
         duration: 500,
       });
 
-      void enqueueSheetAction({
+      dispatchSheetAction({
         action: 'add',
         transaction: toSheetTransaction(newTransaction),
       });
     },
-    [exchangeRate, persistTransactions, toast]
+    [dispatchSheetAction, exchangeRate, persistTransactions, toast]
   );
 
   const editTransaction = useCallback(
@@ -271,13 +287,13 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       });
 
       if (editedTx) {
-        void enqueueSheetAction({
+        dispatchSheetAction({
           action: 'edit',
           transaction: toSheetTransaction(editedTx),
         });
       }
     },
-    [persistTransactions, toast]
+    [dispatchSheetAction, persistTransactions, toast]
   );
 
   const deleteTransaction = useCallback(
@@ -297,13 +313,13 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
           duration: 500,
         });
 
-        void enqueueSheetAction({
+        dispatchSheetAction({
           action: 'delete',
           ids: transactionsToDelete.map((t) => t.id),
         });
       }
     },
-    [persistDeletedBatch, persistTransactions, toast]
+    [dispatchSheetAction, persistDeletedBatch, persistTransactions, toast]
   );
 
   const toggleTransactionTag = useCallback(
@@ -322,14 +338,14 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       mutationVersionRef.current += 1;
       persistTransactions(updatedTransactions);
 
-      void enqueueSheetAction({
+      dispatchSheetAction({
         action: 'toggleTag',
         id: confirmedTx.id,
         tag: confirmedTx.tag === 'other' ? 'other' : 'self',
         transaction: toSheetTransaction(confirmedTx),
       });
     },
-    [persistTransactions]
+    [dispatchSheetAction, persistTransactions]
   );
 
   const resetTransactions = useCallback(() => {
@@ -355,7 +371,7 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       duration: 600,
     });
 
-    void enqueueSheetAction({
+    dispatchSheetAction({
       action: 'reset',
       summary: {
         ...summary,
@@ -363,7 +379,7 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
         formattedTime: formatTimeForSheet(new Date().toISOString()),
       },
     });
-  }, [persistDeletedBatch, persistTransactions, toast]);
+  }, [dispatchSheetAction, persistDeletedBatch, persistTransactions, toast]);
 
   const restoreLastDeleted = useCallback(() => {
     const batch = lastDeletedBatchRef.current;
@@ -391,12 +407,12 @@ export function useTransactions(userId?: string, exchangeRate?: number) {
       duration: 500,
     });
 
-    void enqueueSheetAction({
+    dispatchSheetAction({
       action: 'restore',
       transactions: batch.map(toSheetTransaction),
       wasReset,
     });
-  }, [persistDeletedBatch, persistTransactions, toast]);
+  }, [dispatchSheetAction, persistDeletedBatch, persistTransactions, toast]);
 
   const refreshFromSheet = useCallback(
     (manual = true) => {

@@ -89,46 +89,36 @@ export function waitForSheetQueueIdle(): Promise<void> {
 
 async function postToSheetWithRetry(
   payload: SheetSyncPayload,
-  maxRetries = 1
+  maxRetries = 2
 ): Promise<boolean> {
   if (!isGoogleSheetsConfigured()) return false;
 
   let attempt = 0;
   while (attempt <= maxRetries) {
     try {
-      const response = await fetch(GOOGLE_SHEETS_WEBHOOK_URL.trim(), {
+      const response = await fetch('/api/sheets', {
         method: 'POST',
-        // text/plain avoids CORS OPTIONS preflight against Google Apps Script
         headers: {
-          'Content-Type': 'text/plain;charset=utf-8',
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
-        redirect: 'follow',
         cache: 'no-store',
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
       const text = await response.text();
+      let json: { ok?: boolean; error?: string } | null = null;
       if (text) {
         try {
-          const json = JSON.parse(text);
-          if (json && json.ok === false) {
-            throw new Error(json.error || 'Apps Script returned error');
-          }
-        } catch (parseErr) {
-          // Only rethrow if it was an explicit Apps Script error
-          if (
-            parseErr instanceof Error &&
-            parseErr.message !== 'Unexpected end of JSON input' &&
-            !parseErr.message.includes('JSON')
-          ) {
-            throw parseErr;
-          }
+          json = JSON.parse(text);
+        } catch {
+          json = null;
         }
       }
+
+      if (!response.ok || (json && json.ok === false)) {
+        throw new Error(json?.error || `HTTP ${response.status}`);
+      }
+
       return true;
     } catch (error) {
       attempt += 1;
@@ -142,24 +132,27 @@ async function postToSheetWithRetry(
   return false;
 }
 
-export function enqueueSheetAction(payload: SheetSyncPayload): Promise<void> {
+export function enqueueSheetAction(payload: SheetSyncPayload): Promise<boolean> {
   if (!isGoogleSheetsConfigured()) {
-    return Promise.resolve();
+    return Promise.resolve(false);
   }
 
   pendingWriteCount += 1;
 
   const task = writeQueueChain.then(async () => {
     try {
-      await postToSheetWithRetry(payload, 1);
+      return await postToSheetWithRetry(payload, 2);
     } finally {
       pendingWriteCount = Math.max(0, pendingWriteCount - 1);
     }
   });
 
   // Ensure queue never stays in rejected state
-  writeQueueChain = task.catch(() => {});
-  return writeQueueChain;
+  writeQueueChain = task.then(
+    () => undefined,
+    () => undefined
+  );
+  return task;
 }
 
 export interface SheetGetResponse {
@@ -174,13 +167,8 @@ export async function fetchTransactionsFromSheet(): Promise<Transaction[]> {
     throw new Error('NOT_CONFIGURED');
   }
 
-  const baseUrl = GOOGLE_SHEETS_WEBHOOK_URL.trim();
-  const separator = baseUrl.includes('?') ? '&' : '?';
-  const requestUrl = `${baseUrl}${separator}t=${Date.now()}`;
-
-  const response = await fetch(requestUrl, {
+  const response = await fetch(`/api/sheets?t=${Date.now()}`, {
     method: 'GET',
-    redirect: 'follow',
     cache: 'no-store',
   });
 
