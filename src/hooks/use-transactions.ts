@@ -1,12 +1,23 @@
-
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { useToast } from "@/hooks/use-toast";
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useToast } from '@/hooks/use-toast';
 import type { Transaction } from '@/lib/types';
+import {
+  enqueueSheetAction,
+  fetchTransactionsFromSheet,
+  formatTimeForSheet,
+  getPendingWriteCount,
+  isGoogleSheetsConfigured,
+  toSheetTransaction,
+  waitForSheetQueueIdle,
+} from '@/lib/google-sheets-sync';
 
 const TRANSACTIONS_KEY = 'transactions_v1';
 const DELETED_KEY = 'lastDeletedBatch_v1';
+const DELETED_WAS_RESET_KEY = 'lastDeletedWasReset_v1';
+const SYNC_INTERVAL_MS = 15_000;
+const FOCUS_THROTTLE_MS = 2_000;
 
 interface TransactionFormData {
   senderName: string;
@@ -14,128 +25,398 @@ interface TransactionFormData {
   feeTwd: number | undefined;
 }
 
+function generateTransactionId(): string {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `tx_${Date.now()}_${randomPart}`;
+}
+
 export function useTransactions(userId?: string, exchangeRate?: number) {
   const { toast } = useToast();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [lastDeletedBatch, setLastDeletedBatch] = useState<Transaction[]>([]);
+  const [lastDeletedWasReset, setLastDeletedWasReset] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const transactionsRef = useRef<Transaction[]>([]);
+  const lastDeletedBatchRef = useRef<Transaction[]>([]);
+  const lastDeletedWasResetRef = useRef<boolean>(false);
+  const mutationVersionRef = useRef<number>(0);
+  const isFetchingRef = useRef<boolean>(false);
+  const lastFocusSyncAtRef = useRef<number>(0);
+
+  const persistTransactions = useCallback((newTransactions: Transaction[]) => {
+    transactionsRef.current = newTransactions;
+    setTransactions(newTransactions);
+    try {
+      localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(newTransactions));
+    } catch (error) {
+      console.error('Failed to save transactions to storage', error);
+    }
+  }, []);
+
+  const persistDeletedBatch = useCallback(
+    (deletedBatch: Transaction[], wasReset: boolean) => {
+      lastDeletedBatchRef.current = deletedBatch;
+      lastDeletedWasResetRef.current = wasReset;
+      setLastDeletedBatch(deletedBatch);
+      setLastDeletedWasReset(wasReset);
+      try {
+        localStorage.setItem(DELETED_KEY, JSON.stringify(deletedBatch));
+        localStorage.setItem(DELETED_WAS_RESET_KEY, JSON.stringify(wasReset));
+      } catch (error) {
+        console.error('Failed to save deleted batch to storage', error);
+      }
+    },
+    []
+  );
+
+  const syncFromSheet = useCallback(
+    async (options?: { manual?: boolean; waitForQueue?: boolean }) => {
+      const manual = options?.manual ?? false;
+      const waitForQueue = options?.waitForQueue ?? manual;
+
+      if (!isGoogleSheetsConfigured()) {
+        if (manual) {
+          toast({
+            variant: 'destructive',
+            title: 'Chưa liên kết Google Sheet',
+            description: 'Vui lòng dán URL Web App Apps Script vào cấu hình.',
+            duration: 2000,
+          });
+        }
+        return;
+      }
+
+      if (isFetchingRef.current) return;
+
+      if (waitForQueue && getPendingWriteCount() > 0) {
+        await waitForSheetQueueIdle();
+      } else if (!manual && getPendingWriteCount() > 0) {
+        // Avoid overwriting optimistic local updates while write queue is still active
+        return;
+      }
+
+      isFetchingRef.current = true;
+      setIsSyncing(true);
+      const startVersion = mutationVersionRef.current;
+
+      try {
+        const remoteTransactions = await fetchTransactionsFromSheet();
+
+        // Discard stale fetch if local mutations occurred while request was in flight
+        if (
+          mutationVersionRef.current !== startVersion ||
+          getPendingWriteCount() > 0
+        ) {
+          return;
+        }
+
+        persistTransactions(remoteTransactions);
+        if (manual) {
+          toast({
+            title: 'Đã đồng bộ',
+            description: `Đã tải ${remoteTransactions.length} giao dịch phiên hiện tại.`,
+            duration: 600,
+          });
+        }
+      } catch (error) {
+        console.error('[GoogleSheetsSync] Read failed:', error);
+        if (manual) {
+          toast({
+            variant: 'destructive',
+            title: 'Lỗi đồng bộ',
+            description: 'Không thể tải dữ liệu từ Google Sheet.',
+            duration: 1500,
+          });
+        }
+      } finally {
+        isFetchingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [persistTransactions, toast]
+  );
+
+  // Initial load from localStorage cache, then immediately sync from Google Sheet
   useEffect(() => {
     setIsLoading(true);
     try {
       const storedTransactions = localStorage.getItem(TRANSACTIONS_KEY);
       if (storedTransactions) {
-        setTransactions(JSON.parse(storedTransactions));
+        const parsed = JSON.parse(storedTransactions);
+        if (Array.isArray(parsed)) {
+          transactionsRef.current = parsed;
+          setTransactions(parsed);
+        }
       }
       const storedDeleted = localStorage.getItem(DELETED_KEY);
       if (storedDeleted) {
-        setLastDeletedBatch(JSON.parse(storedDeleted));
+        const parsedDeleted = JSON.parse(storedDeleted);
+        if (Array.isArray(parsedDeleted)) {
+          lastDeletedBatchRef.current = parsedDeleted;
+          setLastDeletedBatch(parsedDeleted);
+        }
+      }
+      const storedWasReset = localStorage.getItem(DELETED_WAS_RESET_KEY);
+      if (storedWasReset !== null) {
+        const parsedWasReset = JSON.parse(storedWasReset) === true;
+        lastDeletedWasResetRef.current = parsedWasReset;
+        setLastDeletedWasReset(parsedWasReset);
       }
     } catch (error) {
-      console.error("Failed to load transactions from storage", error);
+      console.error('Failed to load transactions from storage', error);
     }
     setIsLoading(false);
-  }, []);
 
-  const saveTransactions = (newTransactions: Transaction[]) => {
-    setTransactions(newTransactions);
-    localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(newTransactions));
-  };
-  
-  const saveDeletedBatch = (deletedBatch: Transaction[]) => {
-      setLastDeletedBatch(deletedBatch);
-      localStorage.setItem(DELETED_KEY, JSON.stringify(deletedBatch));
-  }
+    // Pull active session from Google Sheet on open
+    void syncFromSheet({ manual: false });
+  }, [syncFromSheet]);
 
-  const addTransaction = useCallback((data: TransactionFormData) => {
-    if (exchangeRate === undefined) return;
-    
-    const twdAmount = data.twdAmount;
-    const newTransaction: Transaction = {
-      id: new Date().toISOString() + Math.random(),
-      senderName: data.senderName,
-      twdAmount: twdAmount,
-      feeTwd: data.feeTwd || 0,
-      vndAmount: twdAmount * exchangeRate,
-      timestamp: new Date().toISOString(),
-      exchangeRate: exchangeRate,
-      tag: 'self',
+  // Auto-sync on tab return (visibilitychange / focus) and every 15 seconds
+  useEffect(() => {
+    if (!isGoogleSheetsConfigured()) return;
+
+    const triggerFocusSync = () => {
+      const now = Date.now();
+      if (now - lastFocusSyncAtRef.current < FOCUS_THROTTLE_MS) return;
+      lastFocusSyncAtRef.current = now;
+      void syncFromSheet({ manual: false });
     };
 
-    saveTransactions([newTransaction, ...transactions]);
-    toast({ title: "Thành công", description: "Đã thêm giao dịch mới.", duration: 500 });
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerFocusSync();
+      }
+    };
 
-  }, [transactions, exchangeRate, toast]);
+    const handleWindowFocus = () => {
+      triggerFocusSync();
+    };
 
-  const editTransaction = useCallback((id: string, data: TransactionFormData, originalExchangeRate: number) => {
-    const twdAmount = data.twdAmount;
-    const updatedTransactions = transactions.map(t => 
-      t.id === id 
-        ? {
-            ...t,
-            senderName: data.senderName,
-            twdAmount: twdAmount,
-            feeTwd: data.feeTwd !== undefined ? data.feeTwd : t.feeTwd,
-            vndAmount: twdAmount * originalExchangeRate,
-          }
-        : t
-    );
-    saveTransactions(updatedTransactions);
-    toast({ title: "Thành công", description: "Đã cập nhật giao dịch.", duration: 500 });
-  }, [transactions, toast]);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
 
-  const deleteTransaction = useCallback((ids: string[]) => {
-    const transactionsToDelete = transactions.filter(t => ids.includes(t.id));
-    const newTransactions = transactions.filter(t => !ids.includes(t.id));
-    
-    if (transactionsToDelete.length > 0) {
-      saveDeletedBatch(transactionsToDelete);
-      saveTransactions(newTransactions);
-      toast({ title: "Thành công", description: `Đã xóa ${transactionsToDelete.length} giao dịch.`, duration: 500 });
-    }
-  }, [transactions, toast]);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncFromSheet({ manual: false });
+      }
+    }, SYNC_INTERVAL_MS);
 
-  const toggleTransactionTag = useCallback((id: string) => {
-    const updatedTransactions = transactions.map(t => 
-      t.id === id 
-        ? { ...t, tag: t.tag === 'other' ? 'self' : 'other' }
-        : t
-    );
-    saveTransactions(updatedTransactions);
-  }, [transactions]);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [syncFromSheet]);
+
+  const addTransaction = useCallback(
+    (data: TransactionFormData) => {
+      if (exchangeRate === undefined) return;
+
+      const twdAmount = data.twdAmount;
+      const newTransaction: Transaction = {
+        id: generateTransactionId(),
+        senderName: data.senderName,
+        twdAmount: twdAmount,
+        feeTwd: data.feeTwd || 0,
+        vndAmount: twdAmount * exchangeRate,
+        timestamp: new Date().toISOString(),
+        exchangeRate: exchangeRate,
+        tag: 'self',
+      };
+
+      mutationVersionRef.current += 1;
+      persistTransactions([newTransaction, ...transactionsRef.current]);
+      toast({
+        title: 'Thành công',
+        description: 'Đã thêm giao dịch mới.',
+        duration: 500,
+      });
+
+      void enqueueSheetAction({
+        action: 'add',
+        transaction: toSheetTransaction(newTransaction),
+      });
+    },
+    [exchangeRate, persistTransactions, toast]
+  );
+
+  const editTransaction = useCallback(
+    (id: string, data: TransactionFormData, originalExchangeRate: number) => {
+      const twdAmount = data.twdAmount;
+      let editedTx: Transaction | null = null;
+
+      const updatedTransactions = transactionsRef.current.map((t) => {
+        if (t.id !== id) return t;
+        editedTx = {
+          ...t,
+          senderName: data.senderName,
+          twdAmount: twdAmount,
+          feeTwd: data.feeTwd !== undefined ? data.feeTwd : t.feeTwd,
+          vndAmount: twdAmount * originalExchangeRate,
+        };
+        return editedTx;
+      });
+
+      mutationVersionRef.current += 1;
+      persistTransactions(updatedTransactions);
+      toast({
+        title: 'Thành công',
+        description: 'Đã cập nhật giao dịch.',
+        duration: 500,
+      });
+
+      if (editedTx) {
+        void enqueueSheetAction({
+          action: 'edit',
+          transaction: toSheetTransaction(editedTx),
+        });
+      }
+    },
+    [persistTransactions, toast]
+  );
+
+  const deleteTransaction = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const current = transactionsRef.current;
+      const transactionsToDelete = current.filter((t) => idSet.has(t.id));
+      const newTransactions = current.filter((t) => !idSet.has(t.id));
+
+      if (transactionsToDelete.length > 0) {
+        mutationVersionRef.current += 1;
+        persistDeletedBatch(transactionsToDelete, false);
+        persistTransactions(newTransactions);
+        toast({
+          title: 'Thành công',
+          description: `Đã xóa ${transactionsToDelete.length} giao dịch.`,
+          duration: 500,
+        });
+
+        void enqueueSheetAction({
+          action: 'delete',
+          ids: transactionsToDelete.map((t) => t.id),
+        });
+      }
+    },
+    [persistDeletedBatch, persistTransactions, toast]
+  );
+
+  const toggleTransactionTag = useCallback(
+    (id: string) => {
+      let toggledTx: Transaction | null = null;
+      const updatedTransactions = transactionsRef.current.map((t) => {
+        if (t.id !== id) return t;
+        const nextTag: 'self' | 'other' = t.tag === 'other' ? 'self' : 'other';
+        toggledTx = { ...t, tag: nextTag };
+        return toggledTx;
+      });
+
+      if (!toggledTx) return;
+      const confirmedTx: Transaction = toggledTx;
+
+      mutationVersionRef.current += 1;
+      persistTransactions(updatedTransactions);
+
+      void enqueueSheetAction({
+        action: 'toggleTag',
+        id: confirmedTx.id,
+        tag: confirmedTx.tag === 'other' ? 'other' : 'self',
+        transaction: toSheetTransaction(confirmedTx),
+      });
+    },
+    [persistTransactions]
+  );
 
   const resetTransactions = useCallback(() => {
-    if (transactions.length === 0) return;
-    saveDeletedBatch([...transactions]);
-    saveTransactions([]);
+    const current = transactionsRef.current;
+    if (current.length === 0) return;
+
+    const summary = current.reduce(
+      (acc, curr) => {
+        acc.totalTwd += curr.twdAmount;
+        acc.totalVnd += curr.vndAmount;
+        acc.totalFeeTwd += curr.feeTwd;
+        return acc;
+      },
+      { totalTwd: 0, totalVnd: 0, totalFeeTwd: 0 }
+    );
+
+    mutationVersionRef.current += 1;
+    persistDeletedBatch([...current], true);
+    persistTransactions([]);
     toast({
-        title: "Đã xóa toàn bộ giao dịch",
-        description: "Bạn có thể khôi phục lại dữ liệu vừa xóa.",
-        duration: 500
+      title: 'Đã làm mới toàn bộ phiên',
+      description: 'Đã chốt dòng TỔNG KẾT trên Google Sheet. Bạn có thể khôi phục nếu cần.',
+      duration: 600,
     });
-  }, [transactions, toast]);
+
+    void enqueueSheetAction({
+      action: 'reset',
+      summary: {
+        ...summary,
+        count: current.length,
+        formattedTime: formatTimeForSheet(new Date().toISOString()),
+      },
+    });
+  }, [persistDeletedBatch, persistTransactions, toast]);
 
   const restoreLastDeleted = useCallback(() => {
-    if (lastDeletedBatch.length === 0) {
-      toast({ variant: "destructive", title: "Không có gì để khôi phục", duration: 500 });
+    const batch = lastDeletedBatchRef.current;
+    const wasReset = lastDeletedWasResetRef.current;
+
+    if (batch.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Không có gì để khôi phục',
+        duration: 500,
+      });
       return;
     }
-    
-    const restoredTransactions = [...lastDeletedBatch, ...transactions];
-    saveTransactions(restoredTransactions);
-    saveDeletedBatch([]);
-    toast({ title: "Thành công", description: `Đã khôi phục ${lastDeletedBatch.length} giao dịch.`, duration: 500 });
-  }, [lastDeletedBatch, transactions, toast]);
 
-  return { 
-    transactions, 
-    isLoading, 
-    addTransaction, 
+    const existingIds = new Set(transactionsRef.current.map((t) => t.id));
+    const uniqueToRestore = batch.filter((t) => !existingIds.has(t.id));
+    const restoredTransactions = [...uniqueToRestore, ...transactionsRef.current];
+
+    mutationVersionRef.current += 1;
+    persistTransactions(restoredTransactions);
+    persistDeletedBatch([], false);
+    toast({
+      title: 'Thành công',
+      description: `Đã khôi phục ${batch.length} giao dịch.`,
+      duration: 500,
+    });
+
+    void enqueueSheetAction({
+      action: 'restore',
+      transactions: batch.map(toSheetTransaction),
+      wasReset,
+    });
+  }, [persistDeletedBatch, persistTransactions, toast]);
+
+  const refreshFromSheet = useCallback(
+    (manual = true) => {
+      return syncFromSheet({ manual, waitForQueue: true });
+    },
+    [syncFromSheet]
+  );
+
+  return {
+    transactions,
+    isLoading,
+    isSyncing,
+    addTransaction,
     editTransaction,
-    deleteTransaction, 
-    resetTransactions, 
+    deleteTransaction,
+    resetTransactions,
     restoreLastDeleted,
+    refreshFromSheet,
     lastDeletedBatch,
+    lastDeletedWasReset,
     toggleTransactionTag,
   };
 }

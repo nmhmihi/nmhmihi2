@@ -14,7 +14,7 @@ import { Form, FormControl, FormField, FormItem, FormMessage } from '@/component
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from "@/hooks/use-toast";
 import { format, parseISO } from 'date-fns';
-import { Settings, PlusCircle, Edit3, Trash2, TrendingUp, Sigma, RotateCcw, History, UserCheck, Eye, EyeOff, Sun, Moon } from 'lucide-react';
+import { Settings, PlusCircle, Edit3, Trash2, TrendingUp, Sigma, RotateCcw, History, UserCheck, Eye, EyeOff, Sun, Moon, RefreshCw } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
@@ -386,9 +386,11 @@ export default function CurrencyClarityApp() {
     deleteTransaction, 
     resetTransactions, 
     restoreLastDeleted,
+    refreshFromSheet,
     lastDeletedBatch,
     toggleTransactionTag,
-    isLoading: isTransactionsLoading 
+    isLoading: isTransactionsLoading,
+    isSyncing,
   } = useTransactions(undefined, exchangeRate);
   
   const [selectedTransactions, setSelectedTransactions] = useState<string[]>([]);
@@ -632,9 +634,30 @@ export default function CurrencyClarityApp() {
                   <CardTitle className="flex items-center text-base font-headline text-foreground/80">
                     <TrendingUp className="mr-2 h-5 w-5" /> Danh sách giao dịch
                   </CardTitle>
-                   <Button onClick={() => setIsAddDialogOpen(true)} size="sm">
-                    <PlusCircle className="mr-2 h-4 w-4" /> Thêm mới
-                  </Button>
+                   <div className="flex items-center gap-1.5">
+                     <TooltipProvider>
+                       <Tooltip>
+                         <TooltipTrigger asChild>
+                           <Button
+                             variant="outline"
+                             size="icon"
+                             onClick={() => refreshFromSheet(true)}
+                             disabled={isSyncing}
+                             aria-label="Tải lại từ Google Sheet"
+                             className="h-9 w-9"
+                           >
+                             <RefreshCw className={cn("h-4 w-4", isSyncing && "animate-spin")} />
+                           </Button>
+                         </TooltipTrigger>
+                         <TooltipContent>
+                           <p>Tải lại từ Google Sheet</p>
+                         </TooltipContent>
+                       </Tooltip>
+                     </TooltipProvider>
+                     <Button onClick={() => setIsAddDialogOpen(true)} size="sm">
+                       <PlusCircle className="mr-2 h-4 w-4" /> Thêm mới
+                     </Button>
+                   </div>
                 </CardHeader>
                 <CardContent className="px-4 pt-1 pb-4">
                   {sortedTransactions.length > 0 ? (
@@ -748,7 +771,7 @@ export default function CurrencyClarityApp() {
                 )}
                 {showResetButton && (
                     <Button onClick={() => setIsResetRevenueDialogOpen(true)} variant="destructive" className="w-full">
-                      <RotateCcw className="mr-2 h-5 w-5" /> Reset Tất Cả
+                      <RotateCcw className="mr-2 h-5 w-5" /> Làm mới toàn bộ
                     </Button>
                 )}
                 {!showRestoreButton && !showDeleteSelectedButton && !showResetButton && (
@@ -827,14 +850,14 @@ export default function CurrencyClarityApp() {
         <Dialog open={isResetRevenueDialogOpen} onOpenChange={setIsResetRevenueDialogOpen}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Xác nhận Reset Toàn Bộ Giao Dịch</DialogTitle>
+              <DialogTitle>Xác nhận Làm Mới Toàn Bộ</DialogTitle>
               <DialogDescription>
-                Bạn có chắc chắn muốn xóa TOÀN BỘ các giao dịch không? Dữ liệu đã xóa có thể được khôi phục sau đó.
+                Thao tác này sẽ ghi thêm 1 dòng TỔNG KẾT màu đỏ vào Google Sheet để chốt phiên hiện tại và làm trống danh sách trên web. Lịch sử phiên cũ vẫn được giữ an toàn trên Sheet và bạn có thể khôi phục lại nếu cần.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
               <Button variant="outline" onClick={() => setIsResetRevenueDialogOpen(false)}>Hủy</Button>
-              <Button variant="destructive" onClick={handleResetConfirm}>Xác nhận Reset</Button>
+              <Button variant="destructive" onClick={handleResetConfirm}>Xác nhận Làm mới</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
